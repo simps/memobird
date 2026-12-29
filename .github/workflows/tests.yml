@@ -32,7 +32,8 @@ jobs:
           coverage: none
           tools: composer:v2
       - name: Check GD availability
-        run: php -r 'exit(extension_loaded("gd") === ("${{ matrix.gd }}" === "gd") ? 0 : 1);'
+        run: |
+          php -r 'exit(extension_loaded("gd") === ("${{ matrix.gd }}" === "gd") ? 0 : 1);'
       - run: composer validate --strict
       - run: composer install --prefer-dist --no-interaction --no-progress
       - run: composer test
