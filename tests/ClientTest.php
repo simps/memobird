@@ -6,6 +6,7 @@ namespace SimpsTest\Memobird;
 
 use DateTimeImmutable;
 use DateTimeZone;
+use GuzzleHttp\Client as GuzzleClient;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
@@ -14,6 +15,8 @@ use Simps\Memobird\Exception\ApiException;
 use Simps\Memobird\Exception\InvalidResponseException;
 use Simps\Memobird\Exception\TransportException;
 use Simps\Memobird\Paper;
+use Symfony\Component\HttpClient\HttpClient;
+use Symfony\Component\HttpClient\Psr18Client;
 
 final class ClientTest extends TestCase
 {
@@ -69,6 +72,23 @@ final class ClientTest extends TestCase
         $this->client = new Client(self::KEY, self::$url);
     }
 
+    public static function transports(): iterable
+    {
+        yield 'native cURL' => ['curl'];
+        yield 'Guzzle PSR-18' => ['guzzle'];
+        yield 'Symfony PSR-18' => ['symfony'];
+    }
+
+    private function useTransport(string $transport): void
+    {
+        $httpClient = match ($transport) {
+            'curl' => null,
+            'guzzle' => new GuzzleClient(['timeout' => 3]),
+            'symfony' => new Psr18Client(HttpClient::create(['timeout' => 3, 'max_redirects' => 0])),
+        };
+        $this->client = new Client(self::KEY, self::$url, httpClient: $httpClient);
+    }
+
     private function reply(string $body, int $status = 200, int $delay = 0): void
     {
         file_put_contents(self::$file . '.reply', json_encode([$status, $body, $delay], JSON_THROW_ON_ERROR));
@@ -88,6 +108,7 @@ final class ClientTest extends TestCase
         self::assertSame('POST', $request['method']);
         self::assertSame('/home/' . $action, $request['url']);
         self::assertSame('application/x-www-form-urlencoded', $request['type']);
+        self::assertSame('application/json', $request['accept']);
         $actual = $request['fields'];
         $fields['ak'] = self::KEY;
         if ($action !== 'getSignalBase64Pic') {
@@ -101,8 +122,10 @@ final class ClientTest extends TestCase
         self::assertSame($fields, $actual);
     }
 
-    public function testBindPrintAndCheckStatus(): void
+    #[DataProvider('transports')]
+    public function testBindPrintAndCheckStatus(string $transport): void
     {
+        $this->useTransport($transport);
         $this->reply('{"showapi_res_code":1,"showapi_userid":"8"}');
         $userId = $this->client->bind('dev-a', 'customer+01');
         self::assertSame(8, $userId);
@@ -128,8 +151,10 @@ final class ClientTest extends TestCase
         $this->assertRequest('getprintstatus', ['printcontentid' => '345784'], 3);
     }
 
-    public function testConvertAndPrintWithoutDoubleEncoding(): void
+    #[DataProvider('transports')]
+    public function testConvertAndPrintWithoutDoubleEncoding(string $transport): void
     {
+        $this->useTransport($transport);
         $this->reply(json_encode(['showapi_res_code' => 1, 'result' => self::BMP]));
         $bitmap = $this->client->convertImage(base64_decode(self::PNG));
         self::assertSame(self::BMP, $bitmap->base64);
@@ -147,8 +172,10 @@ final class ClientTest extends TestCase
         ], 2);
     }
 
-    public function testUrlAndHtmlOnDifferentDevices(): void
+    #[DataProvider('transports')]
+    public function testUrlAndHtmlOnDifferentDevices(string $transport): void
     {
+        $this->useTransport($transport);
         $this->reply('{"showapi_res_code":1,"result":0,"smartGuid":"dev-b","printcontentID":"00123"}');
         $url = 'https://example.com/a?text=abc%20def&n=2#page';
         $result = $this->client->printUrl('dev-b', 5, $url);
@@ -173,8 +200,10 @@ final class ClientTest extends TestCase
         self::assertFalse($status->printed);
     }
 
-    public function testApiErrorAndKeyRedaction(): void
+    #[DataProvider('transports')]
+    public function testApiErrorAndKeyRedaction(string $transport): void
     {
+        $this->useTransport($transport);
         $this->reply(json_encode(['showapi_res_code' => 0, 'showapi_res_error' => '授权码过期 ' . self::KEY]));
         $this->expectException(ApiException::class);
         $this->expectExceptionCode(0);
@@ -217,9 +246,11 @@ final class ClientTest extends TestCase
         $this->client->convertImage(base64_decode(self::PNG));
     }
 
-    public function testHttpErrorAndRedirectAreNotRetried(): void
+    #[DataProvider('transports')]
+    public function testHttpErrorAndRedirectAreNotRetried(string $transport): void
     {
-        foreach ([503, 307] as $status) {
+        $this->useTransport($transport);
+        foreach ([400, 503, 307] as $status) {
             $this->reply('error', $status);
             try {
                 $this->client->printPaper('dev-a', 8, 'only once');
@@ -229,7 +260,7 @@ final class ClientTest extends TestCase
                 self::assertStringNotContainsString(self::KEY, $e->getMessage());
             }
         }
-        self::assertCount(2, $this->requests());
+        self::assertCount(3, $this->requests());
     }
 
     public function testTimeoutDoesNotRetryPrint(): void

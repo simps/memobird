@@ -6,25 +6,39 @@ namespace Simps\Memobird;
 
 use DateTimeImmutable;
 use DateTimeZone;
+use Psr\Http\Client\ClientInterface;
 use Simps\Memobird\Exception\InvalidInputException;
 use Simps\Memobird\Exception\InvalidResponseException;
+use Simps\Memobird\Exception\TransportException;
 use Simps\Memobird\Http\CurlTransport;
+use Simps\Memobird\Http\Psr18Transport;
 use Simps\Memobird\Http\Response;
+use Simps\Memobird\Http\TransportInterface;
 use Simps\Memobird\Result\PrintResult;
 use Simps\Memobird\Result\PrintStatus;
 
 final class Client
 {
-    private readonly CurlTransport $http;
+    private readonly TransportInterface $http;
+    private readonly string $baseUrl;
 
     public function __construct(
         #[\SensitiveParameter] private readonly string $accessKey,
         string $baseUrl = 'https://open.memobird.cn',
         float $connectTimeout = 3.0,
         float $timeout = 10.0,
+        ClientInterface|TransportInterface|null $httpClient = null,
     ) {
         Input::required($accessKey, 'Access Key');
-        $this->http = new CurlTransport($baseUrl, $connectTimeout, $timeout);
+        if (strpbrk($baseUrl, '?#') !== false) {
+            throw new InvalidInputException('The base URL cannot contain a query or fragment.');
+        }
+        $this->baseUrl = rtrim(Input::url($baseUrl), '/');
+        $this->http = match (true) {
+            $httpClient === null => new CurlTransport($connectTimeout, $timeout),
+            $httpClient instanceof TransportInterface => $httpClient,
+            default => new Psr18Transport($httpClient),
+        };
     }
 
     public function bind(string $deviceId, string $userIdentifier): int
@@ -106,6 +120,13 @@ final class Client
                 ->format('Y-m-d H:i:s');
         }
 
-        return new Response($this->http->post('/home/' . $action, $fields), $this->accessKey);
+        // Encode once so Base64 "+" and "=" survive form decoding on every transport.
+        $form = http_build_query($fields, '', '&', PHP_QUERY_RFC3986);
+        [$status, $body] = $this->http->post($this->baseUrl . '/home/' . $action, $form);
+        if ($status < 200 || $status >= 300) {
+            throw new TransportException("Unexpected HTTP status $status.", httpStatus: $status);
+        }
+
+        return new Response($body, $this->accessKey);
     }
 }

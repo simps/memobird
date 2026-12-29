@@ -13,6 +13,7 @@ file_put_contents($path, json_encode([
     'method' => $_SERVER['REQUEST_METHOD'],
     'url' => $_SERVER['REQUEST_URI'],
     'type' => $_SERVER['CONTENT_TYPE'],
+    'accept' => $_SERVER['HTTP_ACCEPT'] ?? null,
     'body' => file_get_contents('php://input'),
     'fields' => $_POST,
 ], JSON_THROW_ON_ERROR) . "\n", FILE_APPEND | LOCK_EX);

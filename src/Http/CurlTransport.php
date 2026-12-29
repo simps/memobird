@@ -7,45 +7,34 @@ namespace Simps\Memobird\Http;
 use Simps\Memobird\Exception\InvalidInputException;
 use Simps\Memobird\Exception\MissingExtensionException;
 use Simps\Memobird\Exception\TransportException;
-use Simps\Memobird\Input;
 
-/** @internal */
-final class CurlTransport
+final class CurlTransport implements TransportInterface
 {
-    private readonly string $baseUrl;
-
     public function __construct(
-        string $baseUrl,
-        private readonly float $connectTimeout,
-        private readonly float $timeout,
+        private readonly float $connectTimeout = 3.0,
+        private readonly float $timeout = 10.0,
     ) {
         if (!extension_loaded('curl')) {
-            throw new MissingExtensionException('The Memobird client requires ext-curl.');
+            throw new MissingExtensionException('Install ext-curl or pass a PSR-18 client via httpClient.');
         }
         foreach ([$connectTimeout, $timeout] as $seconds) {
             if (!is_finite($seconds) || $seconds <= 0 || $seconds * 1000 > 2147483647) {
                 throw new InvalidInputException('Timeouts must fit within 1 to 2,147,483,647 milliseconds.');
             }
         }
-        if (strpbrk($baseUrl, '?#') !== false) {
-            throw new InvalidInputException('The base URL cannot contain a query or fragment.');
-        }
-        $this->baseUrl = rtrim(Input::url($baseUrl), '/');
     }
 
-    /** @param array<string, int|string> $fields */
-    public function post(string $path, #[\SensitiveParameter] array $fields): string
+    public function post(string $url, #[\SensitiveParameter] string $form): array
     {
-        $handle = curl_init($this->baseUrl . $path);
+        $handle = curl_init($url);
         if ($handle === false) {
             throw new TransportException('Could not initialize cURL.');
         }
 
-        // Encode once so that Base64 "+" and "=" survive form decoding.
         $configured = curl_setopt_array($handle, [
             CURLOPT_POST => true,
-            CURLOPT_POSTFIELDS => http_build_query($fields, '', '&', PHP_QUERY_RFC3986),
-            CURLOPT_HTTPHEADER => ['Content-Type: application/x-www-form-urlencoded', 'Accept: application/json'],
+            CURLOPT_POSTFIELDS => $form,
+            CURLOPT_HTTPHEADER => ['Content-Type: ' . self::CONTENT_TYPE, 'Accept: ' . self::ACCEPT],
             CURLOPT_RETURNTRANSFER => true,
             CURLOPT_FOLLOWLOCATION => false,
             CURLOPT_CONNECTTIMEOUT_MS => (int) ceil($this->connectTimeout * 1000),
@@ -61,11 +50,7 @@ final class CurlTransport
             $code = curl_errno($handle);
             throw new TransportException('cURL request failed: ' . curl_strerror($code), $code);
         }
-        $status = curl_getinfo($handle, CURLINFO_RESPONSE_CODE);
-        if ($status < 200 || $status >= 300) {
-            throw new TransportException("Unexpected HTTP status $status.", httpStatus: $status);
-        }
 
-        return $body;
+        return [curl_getinfo($handle, CURLINFO_RESPONSE_CODE), $body];
     }
 }

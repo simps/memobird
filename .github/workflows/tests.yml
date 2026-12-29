@@ -42,3 +42,15 @@ jobs:
         run: |
           composer analyse
           composer cs-check
+      - name: Check native client without PSR packages
+        if: matrix.php == '8.1' && matrix.gd == 'gd'
+        run: |
+          export COMPOSER_VENDOR_DIR="$RUNNER_TEMP/native"
+          composer install --no-dev --no-plugins --no-interaction --no-progress
+          php -r '
+            require getenv("COMPOSER_VENDOR_DIR") . "/autoload.php";
+            if (interface_exists(Psr\Http\Client\ClientInterface::class)) {
+                throw new RuntimeException("Unexpected PSR-18 dependency");
+            }
+            new Simps\Memobird\Client("test");
+          '

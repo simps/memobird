@@ -2,7 +2,7 @@
 
 咕咕机（Memobird）PHP SDK。支持账号绑定、图文纸条、打印状态查询、单色位图转换、网页和 HTML 打印，覆盖[官方 Web API v0.5](https://open.memobird.cn/upload/webapi.pdf) 的 6 个接口。
 
-需要 PHP 8.1 或以上版本、cURL 和 iconv 扩展。运行时无需第三方 PHP 包。仅本地图片转换需要支持 PNG 和 JPEG 的 GD 扩展。
+需要 PHP 8.1 或以上版本和 iconv 扩展。默认使用原生 cURL，无需第三方 PHP 包。也可以注入已有的 PSR-18 客户端。仅本地图片转换需要支持 PNG 和 JPEG 的 GD 扩展。
 
 ## 先离线试用
 
@@ -113,7 +113,9 @@ $job = $client->printHtml($deviceId, $userId, $html);
 
 网页应能由平台直接加载，优先使用静态或服务端渲染页面。图片使用完整 URL，CSS 写在 HTML 内。文本和 HTML 由 SDK 处理 GBK、Base64 和表单编码，无需预先转码。无法转换为 GBK 的字符（例如部分 emoji）会触发输入异常。
 
-## 请求与错误处理
+## 选择 HTTP 客户端
+
+默认使用 `ext-curl`。已有项目可继续使用 `new Client($accessKey)`。下面列出了默认地址和超时参数，时间单位为秒。
 
 ```php
 $client = new Client(
@@ -124,7 +126,49 @@ $client = new Client(
 );
 ```
 
-以上为默认地址、连接超时和请求总超时，单位为秒。请求使用同步 POST，时间戳采用北京时间。只把地址改成可信服务，所有请求均包含密钥。SDK 不跟随重定向，也不会自动重发请求。
+### 复用 PSR-18 客户端
+
+通过 `httpClient` 参数传入实现了 [PSR-18](https://www.php-fig.org/psr/psr-18/) 的客户端。6 个业务方法、返回类型及异常处理保持一致。按项目需要选用一种实现即可。
+
+**Guzzle 7** 可通过 `composer require guzzlehttp/guzzle:^7.8` 安装。
+
+```php
+use Simps\Memobird\Client;
+
+$http = new \GuzzleHttp\Client(['connect_timeout' => 3.0, 'timeout' => 10.0]);
+$client = new Client($accessKey, httpClient: $http);
+```
+
+**Symfony HttpClient** 可通过 `composer require symfony/http-client psr/http-client nyholm/psr7` 安装。
+
+```php
+use Simps\Memobird\Client;
+use Symfony\Component\HttpClient\HttpClient;
+use Symfony\Component\HttpClient\Psr18Client;
+
+$http = HttpClient::create(['max_duration' => 10.0, 'max_redirects' => 0]);
+$client = new Client($accessKey, httpClient: new Psr18Client($http));
+```
+
+注入后，连接和请求超时由传入的客户端设置。SDK 构造参数 `connectTimeout` 和 `timeout` 只用于默认 cURL。是否需要 cURL 扩展取决于你选择的客户端。请关闭其自动重试和重定向，以免重复打印或将密钥传给其他服务。
+
+### 自定义请求工厂
+
+SDK 优先使用客户端提供的 [PSR-17](https://www.php-fig.org/psr/psr-17/) 请求工厂，其次查找已安装的 Guzzle 或 Nyholm 工厂。也可以显式传入请求工厂和流工厂。若同一个工厂同时实现两种接口，第三个参数可省略。
+
+```php
+use Simps\Memobird\Client;
+use Simps\Memobird\Http\Psr18Transport;
+
+$transport = new Psr18Transport($psr18Client, $requestFactory, $streamFactory);
+$client = new Client($accessKey, httpClient: $transport);
+```
+
+自定义传输或测试替身也可以直接实现 `Simps\Memobird\Http\TransportInterface`。`post($url, $form)` 接收完整地址和已编码的表单，返回 `[$httpStatus, $responseBody]`。表单含密钥，请勿记录原文。
+
+## 请求与错误处理
+
+请求使用同步 POST，时间戳采用北京时间。只把地址改成可信服务，所有请求均包含密钥。SDK 自身不跟随重定向，也不会自动重发请求。
 
 | 方法 | 返回值 | 官方路径 |
 | --- | --- | --- |
@@ -143,7 +187,7 @@ $client = new Client(
 | --- | --- |
 | `InvalidInputException` | 检查空值、用户 ID、URL、字符编码和图片格式 |
 | `MissingExtensionException` | 安装所需扩展，缺少 GD 时可选用官方转换 |
-| `TransportException` | 检查网络和超时配置。`getCode()` 返回 cURL 错误码，`httpStatus` 记录非 2xx 响应的状态码 |
+| `TransportException` | 检查网络和超时配置。`httpStatus` 记录非 2xx 响应的状态码。原生 cURL 网络错误可通过 `getCode()` 获取错误码。PSR-18 传输错误仅报告异常类型，避免暴露请求中的密钥 |
 | `ApiException` | 通过 `getCode()` 和 `getMessage()` 检查平台错误，例如授权失败或限流 |
 | `InvalidResponseException` | 检查平台返回的 JSON、必需字段或单色位图是否有效 |
 
@@ -154,7 +198,7 @@ composer validate --strict
 composer check
 ```
 
-`composer check` 依次运行 PHPUnit、PHPStan 最高等级检查和 PHP-CS-Fixer 代码风格检查。可分别运行 `composer test`、`composer analyse` 和 `composer cs-check`。HTTP 测试需要允许 `proc_open` 和本机回环端口，启动临时 PHP 服务验证真实 cURL 表单。测试使用模拟响应，不访问打印平台，不需要真实凭据。
+`composer check` 依次运行 PHPUnit、PHPStan 最高等级检查和 PHP-CS-Fixer 代码风格检查。可分别运行 `composer test`、`composer analyse` 和 `composer cs-check`。HTTP 测试需要允许 `proc_open` 和本机回环端口，启动临时 PHP 服务分别验证原生 cURL、Guzzle 和 Symfony 的请求。测试使用模拟响应，不访问打印平台，不需要真实凭据。
 
 ## 许可证
 
