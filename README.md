@@ -1,75 +1,60 @@
-# simps/memobird
+# Memobird PHP SDK
 
-咕咕机（Memobird）PHP SDK。支持账号绑定、图文纸条、打印状态查询、单色位图转换、网页和 HTML 打印，覆盖[官方 Web API v0.5](https://open.memobird.cn/upload/webapi.pdf) 的 6 个接口。
+咕咕机（Memobird）的 PHP SDK，支持设备绑定、文字与图片打印、图文混排、网页与 HTML 打印，以及打印状态查询。默认使用原生 cURL，也可以复用项目中的 PSR-18 客户端。
 
-需要 PHP 8.1 或以上版本和 iconv 扩展。默认使用原生 cURL，无需第三方 PHP 包。也可以注入已有的 PSR-18 客户端。仅本地图片转换需要支持 PNG 和 JPEG 的 GD 扩展。
+[Packagist](https://packagist.org/packages/simps/memobird) · [咕咕机开放平台](https://open.memobird.cn/user/index) · [官方 API 文档](https://open.memobird.cn/upload/webapi.pdf)
 
-## 先离线试用
-
-在仓库根目录执行下列命令。无需 Access Key 或设备编号，示例只输出编码后的打印内容。
+## 安装
 
 ```bash
-composer install
-php examples/print.php
-php examples/print.php --image=./photo.png
+composer require simps/memobird
 ```
 
-示例使用 UTF-8 文本作为输入。第一条 PHP 命令的输出如下。
+需要 PHP 8.1 及以上版本和 `ext-iconv`。默认客户端需要 `ext-curl`，无需额外安装 PHP 包。仅在本地转换图片时需要 `ext-gd`。
 
-```text
-离线预览，未发送请求。
-T:xOO6w6Osub65vrv6o6EK
-```
+## 打印第一张纸条
 
-## 在项目中安装
-
-仓库当前为私有，尚未发布到 Packagist。确认本机 Git 有该仓库的读取权限后，在已有的 Composer 项目中运行以下命令。
-
-```bash
-composer config repositories.memobird git https://github.com/simps/memobird.git
-composer require simps/memobird:dev-main --prefer-source
-```
-
-## 绑定、打印、查状态
-
-在[咕咕机开放平台](https://open.memobird.cn/user/index)申请开发者权限并取得 Access Key。按官方说明，双击设备按键可以打印设备编号。开发者自行指定一个稳定的用户标识，例如业务系统中的用户编号。
+1. 在[咕咕机开放平台](https://open.memobird.cn/user/index)申请开发者权限，获取 Access Key，写入环境变量 `MEMOBIRD_ACCESS_KEY`。
+2. 双击咕咕机按键，设备会打印出设备编号。将编号写入环境变量 `MEMOBIRD_DEVICE_ID`。
+3. 为用户选一个固定标识，例如业务系统中的用户编号 `user-1001`。个人使用时也可以用自己的昵称。
 
 ```php
 <?php
 
 declare(strict_types=1);
 
+use Simps\Memobird\Client;
+
 require __DIR__ . '/vendor/autoload.php';
 
-use Simps\Memobird\Client;
-use Simps\Memobird\Exception\MemobirdException;
+$accessKey = (string) getenv('MEMOBIRD_ACCESS_KEY');
+$deviceId = (string) getenv('MEMOBIRD_DEVICE_ID');
+$client = new Client($accessKey);
 
-try {
-    $client = new Client((string) getenv('MEMOBIRD_ACCESS_KEY'));
-    $deviceId = (string) getenv('MEMOBIRD_DEVICE_ID');
-    $userId = $client->bind($deviceId, (string) getenv('MEMOBIRD_USER_IDENTIFIER'));
+$userId = $client->bind($deviceId, 'user-1001');
+$job = $client->printPaper($deviceId, $userId, "你好，咕咕机！\n");
 
-    $job = $client->printPaper($deviceId, $userId, "你好，咕咕机！\n");
-    printf("任务 %s，设备 %s\n", $job->printContentId, $job->deviceId);
-
-    $status = $client->getPrintStatus($job->printContentId);
-    echo $status->printed ? "已打印\n" : "尚未打印\n";
-} catch (MemobirdException $e) {
-    error_log($e->getMessage());
-}
+printf("打印任务 %s，%s\n", $job->printContentId, $job->printed ? '已打印' : '尚未打印');
 ```
 
-保存绑定得到的整数用户 ID，后续可直接传给打印方法。一个客户端可以操作多台设备，每次显式传入设备编号及对应的用户 ID。打印任务 ID 统一返回字符串，保留前导零和长编号。
+`user-1001` 是你指定的用户标识，`$userId` 是平台在绑定后返回的整数 ID。**保存 `$deviceId` 和 `$userId`，后续打印时直接复用。** 一个 `Client` 可以操作多台设备，打印时传入对应的设备编号和用户 ID 即可。
 
-仓库自带的 [CLI 示例](examples/print.php) 读取相同的三个环境变量。只有显式传入 `--send` 才会绑定设备并提交一张纸条。
+### 查询打印状态
 
-```bash
-php examples/print.php --send
+`printPaper()`、`printUrl()` 和 `printHtml()` 都返回 `PrintResult`，包含设备编号 `deviceId`、任务编号 `printContentId` 和打印状态 `printed`。请按字符串保存任务编号，以保留前导零和长编号。
+
+如果 `printed` 为 `false`，稍后用原任务编号查询进度。
+
+```php
+$status = $client->getPrintStatus($job->printContentId);
+echo $status->printed ? "已打印\n" : "尚未打印\n";
 ```
 
-## 图文混排
+> 打印请求超时后，设备仍可能收到纸条。请先核对任务状态或设备出纸情况，避免重复打印。
 
-图片输入是 PNG 或 JPEG 的原始字节。按需选择一种转换方式。
+## 图片与图文混排
+
+`Paper` 按调用顺序排列文字和图片。每张纸条创建一个新的 `Paper`，只调用 `image()` 就能打印纯图片。
 
 ```php
 use Simps\Memobird\Bitmap;
@@ -80,11 +65,7 @@ if ($bytes === false) {
     throw new RuntimeException('无法读取图片');
 }
 
-// 本地转换。按比例缩小，保留小图原尺寸，透明区域使用白底。
 $bitmap = Bitmap::fromImage($bytes, maxWidth: 384, threshold: 128);
-
-// 如需改用官方转换，将上一行替换为下面这行。原图会上传到咕咕机平台。
-// $bitmap = $client->convertImage($bytes);
 
 $paper = (new Paper())
     ->text("今日照片\n")
@@ -94,55 +75,70 @@ $paper = (new Paper())
 $job = $client->printPaper($deviceId, $userId, $paper);
 ```
 
-- 纯图片纸条可直接传入 `(new Paper())->image($bitmap)`。已有单色 BMP 的 Base64 数据可用 `Bitmap::fromBase64($base64)` 导入。
-- 本地转换的默认最大宽度为 384 像素，可按设备纸宽调整。阈值范围为 0 到 255，值越大，黑色像素越多。为限制内存占用，本地转换最多接受 16,777,216 像素的源图。
-- `Paper` 按调用顺序追加内容。每张新纸条应创建新的 `Paper`。`content()` 返回可直接提交的图文串。
+根据图片来源，选择一种方式生成 `Bitmap`。
+
+| 方式 | 调用 | 说明 |
+| --- | --- | --- |
+| 本地转换 | `Bitmap::fromImage($bytes)` | 用 GD 处理 PNG 或 JPEG，透明区域填充白色 |
+| 平台转换 | `$client->convertImage($bytes)` | 将 PNG 或 JPEG 原图上传至咕咕机平台，无需 GD |
+| 导入单色位图 | `Bitmap::fromBase64($base64)` | 直接使用已编码为 Base64 的 1 位 BMP |
+
+本地转换时，`maxWidth` 默认为 384 像素，超宽图片会等比缩小。`threshold` 默认为 128，可设置为 0～255，数值越大，黑色区域越多。源图最多支持 16,777,216 像素。
 
 ## 打印网页或 HTML
+
+`printUrl()` 接收咕咕机平台可以直接访问的完整 URL。优先选择静态页面或服务端渲染的页面。
 
 ```php
 $job = $client->printUrl($deviceId, $userId, 'https://example.com/receipt/123');
 ```
 
-也可以传入 UTF-8 的 HTML 源码。
+`printHtml()` 接收 UTF-8 编码的 HTML 源码。将 CSS 写在页面内，图片使用完整 URL。
 
 ```php
 $html = '<html><body><h1 style="font-size:20px">取件单</h1><p>编号 123</p></body></html>';
 $job = $client->printHtml($deviceId, $userId, $html);
 ```
 
-网页应能由平台直接加载，优先使用静态或服务端渲染页面。图片使用完整 URL，CSS 写在 HTML 内。文本和 HTML 由 SDK 处理 GBK、Base64 和表单编码，无需预先转码。无法转换为 GBK 的字符（例如部分 emoji）会触发输入异常。
+SDK 会自动对文本和 HTML 进行 GBK、Base64 和表单编码。如果内容包含 GBK 无法表示的字符（如部分 emoji），SDK 会抛出 `InvalidInputException`。
 
-## 选择 HTTP 客户端
+## HTTP 客户端
 
-默认使用 `ext-curl`。已有项目可继续使用 `new Client($accessKey)`。下面列出了默认地址和超时参数，时间单位为秒。
+### 原生 cURL
+
+`new Client($accessKey)` 使用以下默认配置。超时单位为秒，SDK 不会自动重试或跟随重定向。请求中包含密钥，仅将 `baseUrl` 设置为可信地址。
 
 ```php
 $client = new Client(
-    accessKey: (string) getenv('MEMOBIRD_ACCESS_KEY'),
+    accessKey: $accessKey,
     baseUrl: 'https://open.memobird.cn',
     connectTimeout: 3.0,
     timeout: 10.0,
 );
 ```
 
-### 复用 PSR-18 客户端
+### PSR-18
 
-通过 `httpClient` 参数传入实现了 [PSR-18](https://www.php-fig.org/psr/psr-18/) 的客户端。6 个业务方法、返回类型及异常处理保持一致。按项目需要选用一种实现即可。
+通过 `httpClient` 传入已有的 [PSR-18](https://www.php-fig.org/psr/psr-18/) 客户端即可复用连接配置。此时请在传入的客户端上设置超时，并关闭自动重试和重定向。SDK 的 `connectTimeout` 和 `timeout` 仅用于默认 cURL 客户端。
 
-**Guzzle 7** 可通过 `composer require guzzlehttp/guzzle:^7.8` 安装。
+**Guzzle 7**
+
+```bash
+composer require guzzlehttp/guzzle:^7.8
+```
 
 ```php
-use Simps\Memobird\Client;
-
 $http = new \GuzzleHttp\Client(['connect_timeout' => 3.0, 'timeout' => 10.0]);
 $client = new Client($accessKey, httpClient: $http);
 ```
 
-**Symfony HttpClient** 可通过 `composer require symfony/http-client psr/http-client nyholm/psr7` 安装。
+**Symfony HttpClient**
+
+```bash
+composer require symfony/http-client psr/http-client nyholm/psr7
+```
 
 ```php
-use Simps\Memobird\Client;
 use Symfony\Component\HttpClient\HttpClient;
 use Symfony\Component\HttpClient\Psr18Client;
 
@@ -150,55 +146,30 @@ $http = HttpClient::create(['max_duration' => 10.0, 'max_redirects' => 0]);
 $client = new Client($accessKey, httpClient: new Psr18Client($http));
 ```
 
-注入后，连接和请求超时由传入的客户端设置。SDK 构造参数 `connectTimeout` 和 `timeout` 只用于默认 cURL。是否需要 cURL 扩展取决于你选择的客户端。请关闭其自动重试和重定向，以免重复打印或将密钥传给其他服务。
-
 ### 自定义请求工厂
 
-SDK 优先使用客户端提供的 [PSR-17](https://www.php-fig.org/psr/psr-17/) 请求工厂，其次查找已安装的 Guzzle 或 Nyholm 工厂。也可以显式传入请求工厂和流工厂。若同一个工厂同时实现两种接口，第三个参数可省略。
+SDK 优先使用客户端提供的 [PSR-17](https://www.php-fig.org/psr/psr-17/) 请求工厂，其次查找已安装的 Guzzle 或 Nyholm 工厂。也可以显式传入请求工厂和流工厂。若同一个工厂实现了两种接口，可省略第三个参数。
 
 ```php
-use Simps\Memobird\Client;
 use Simps\Memobird\Http\Psr18Transport;
 
 $transport = new Psr18Transport($psr18Client, $requestFactory, $streamFactory);
 $client = new Client($accessKey, httpClient: $transport);
 ```
 
-自定义传输或测试替身也可以直接实现 `Simps\Memobird\Http\TransportInterface`。`post($url, $form)` 接收完整地址和已编码的表单，返回 `[$httpStatus, $responseBody]`。表单含密钥，请勿记录原文。
+自定义传输可实现 `Simps\Memobird\Http\TransportInterface`。`post($url, $form)` 接收完整地址和已编码的表单，返回 `[$httpStatus, $responseBody]`。请勿在日志中记录含密钥的表单原文。
 
-## 请求与错误处理
+## 异常处理
 
-请求使用同步 POST，时间戳采用北京时间。只把地址改成可信服务，所有请求均包含密钥。SDK 自身不跟随重定向，也不会自动重发请求。
+SDK 异常均位于 `Simps\Memobird\Exception` 命名空间，可统一捕获 `MemobirdException`，也可按异常类型分别处理。
 
-| 方法 | 返回值 | 官方路径 |
-| --- | --- | --- |
-| `bind($deviceId, $userIdentifier)` | `int` | `/home/setuserbind` |
-| `printPaper($deviceId, $userId, $content)` | `Result\PrintResult` | `/home/printpaper` |
-| `getPrintStatus($printContentId)` | `Result\PrintStatus` | `/home/getprintstatus` |
-| `convertImage($bytes)` | `Bitmap` | `/home/getSignalBase64Pic` |
-| `printUrl($deviceId, $userId, $url)` | `Result\PrintResult` | `/home/printpaperFromUrl` |
-| `printHtml($deviceId, $userId, $html)` | `Result\PrintResult` | `/home/printpaperFromHtml` |
-
-打印和查询结果都包含 `printContentId` 和 `printed`。平台调用成功时，只有打印返回的 `result` 或查询返回的 `printflag` 为 1 才表示已打印。若 `printed` 为 `false`，稍后用同一任务 ID 再查。**打印请求超时后设备仍有可能收到内容，请先核对任务或设备，避免重复打印。**
-
-所有 SDK 异常都位于 `Simps\Memobird\Exception`，继承 `MemobirdException`。
-
-| 异常 | 处理建议 |
+| 异常 | 处理方式 |
 | --- | --- |
-| `InvalidInputException` | 检查空值、用户 ID、URL、字符编码和图片格式 |
-| `MissingExtensionException` | 安装所需扩展，缺少 GD 时可选用官方转换 |
-| `TransportException` | 检查网络和超时配置。`httpStatus` 记录非 2xx 响应的状态码。原生 cURL 网络错误可通过 `getCode()` 获取错误码。PSR-18 传输错误仅报告异常类型，避免暴露请求中的密钥 |
-| `ApiException` | 通过 `getCode()` 和 `getMessage()` 检查平台错误，例如授权失败或限流 |
+| `InvalidInputException` | 检查必填参数、用户 ID、URL、字符编码和图片格式 |
+| `MissingExtensionException` | 安装所需扩展。缺少 GD 时可改用平台转换 |
+| `TransportException` | 查看 `httpStatus` 获取非 2xx 状态码。原生 cURL 网络错误可通过 `getCode()` 获取错误码 |
+| `ApiException` | 通过 `getCode()` 和 `getMessage()` 排查授权失败、访问限流等平台错误 |
 | `InvalidResponseException` | 检查平台返回的 JSON、必需字段或单色位图是否有效 |
-
-## 开发与测试
-
-```bash
-composer validate --strict
-composer check
-```
-
-`composer check` 依次运行 PHPUnit、PHPStan 最高等级检查和 PHP-CS-Fixer 代码风格检查。可分别运行 `composer test`、`composer analyse` 和 `composer cs-check`。HTTP 测试需要允许 `proc_open` 和本机回环端口，启动临时 PHP 服务分别验证原生 cURL、Guzzle 和 Symfony 的请求。测试使用模拟响应，不访问打印平台，不需要真实凭据。
 
 ## 许可证
 
