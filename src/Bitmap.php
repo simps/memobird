@@ -10,6 +10,9 @@ use Simps\Memobird\Exception\MissingExtensionException;
 
 final class Bitmap
 {
+    /** @internal */
+    public const MAX_PIXELS = 16777216;
+
     private function __construct(public readonly string $base64)
     {
     }
@@ -57,7 +60,7 @@ final class Bitmap
         }
 
         [$sourceWidth, $sourceHeight] = Input::imageSize($bytes);
-        if ($sourceWidth * $sourceHeight > 16777216) {
+        if ($sourceWidth * $sourceHeight > self::MAX_PIXELS) {
             throw new InvalidInputException('Local conversion supports up to 16,777,216 pixels.');
         }
         $source = @imagecreatefromstring($bytes);
@@ -75,11 +78,15 @@ final class Bitmap
         imagefill($canvas, 0, 0, 0xffffff);
         imagecopyresampled($canvas, $source, 0, 0, 0, 0, $width, $height, $sourceWidth, $sourceHeight);
 
-        return new self(base64_encode(self::encode($canvas, $width, $height, $threshold)));
+        return self::fromCanvas($canvas, $threshold);
     }
 
-    private static function encode(GdImage $canvas, int $width, int $height, int $threshold): string
+    /** @internal Convert an opaque, true-color GD canvas to the printer's 1-bit format. */
+    public static function fromCanvas(GdImage $canvas, int $threshold = 128, bool $rejectBlank = false): self
     {
+        $width = imagesx($canvas);
+        $height = imagesy($canvas);
+        $hasInk = false;
         // The API sample uses a top-down DIB with a black/white palette and 4-byte row alignment.
         $stride = intdiv($width + 31, 32) * 4;
         $size = $stride * $height;
@@ -94,11 +101,17 @@ final class Bitmap
                 $luma = 299 * (($rgb >> 16) & 255) + 587 * (($rgb >> 8) & 255) + 114 * ($rgb & 255);
                 if ($luma >= $threshold * 1000) {
                     $row[$x >> 3] = chr(ord($row[$x >> 3]) | (0x80 >> ($x & 7)));
+                } else {
+                    $hasInk = true;
                 }
             }
             $bmp .= $row;
         }
 
-        return $bmp;
+        if ($rejectBlank && !$hasInk) {
+            throw new InvalidInputException('The text rendered as a blank bitmap. Check the font and size.');
+        }
+
+        return new self(base64_encode($bmp));
     }
 }

@@ -6,11 +6,17 @@ use Simps\Memobird\Bitmap;
 use Simps\Memobird\Client;
 use Simps\Memobird\Exception\MemobirdException;
 use Simps\Memobird\Paper;
+use Simps\Memobird\TextRenderer;
 
 require __DIR__ . '/../vendor/autoload.php';
 
-$options = getopt('', ['send', 'image:']);
+$options = getopt('', ['send', 'image:', 'font:']);
 try {
+    $font = $options['font'] ?? null;
+    if ($font !== null && !is_string($font)) {
+        throw new RuntimeException('请用 --font=文件路径 指定一个本地字体文件。');
+    }
+    $renderer = $font === null ? null : new TextRenderer($font);
     $paper = (new Paper())->text("你好，咕咕机！\n");
     if (isset($options['image'])) {
         $path = $options['image'];
@@ -21,7 +27,7 @@ try {
     }
 
     if (!isset($options['send'])) {
-        echo "离线预览，未发送请求。\n", $paper->content(), "\n";
+        echo "离线预览，未发送请求。\n", $paper->content($renderer), "\n";
         exit(0);
     }
 
@@ -32,7 +38,7 @@ try {
         throw new RuntimeException('请先设置 MEMOBIRD_ACCESS_KEY、MEMOBIRD_DEVICE_ID 和 MEMOBIRD_USER_IDENTIFIER。');
     }
 
-    $client = new Client($ak);
+    $client = new Client($ak, font: $renderer);
     $userId = $client->bind($deviceId, $identifier);
     $job = $client->printPaper($deviceId, $userId, $paper);
     printf("用户 ID 为 %d，打印任务 ID 为 %s。\n", $userId, $job->printContentId);

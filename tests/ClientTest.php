@@ -8,18 +8,24 @@ use DateTimeImmutable;
 use DateTimeZone;
 use GuzzleHttp\Client as GuzzleClient;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\RequiresFunction;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
+use Simps\Memobird\Bitmap;
 use Simps\Memobird\Client;
 use Simps\Memobird\Exception\ApiException;
+use Simps\Memobird\Exception\InvalidInputException;
 use Simps\Memobird\Exception\InvalidResponseException;
 use Simps\Memobird\Exception\TransportException;
 use Simps\Memobird\Paper;
+use Simps\Memobird\TextRenderer;
 use Symfony\Component\HttpClient\HttpClient;
 use Symfony\Component\HttpClient\Psr18Client;
 
 final class ClientTest extends TestCase
 {
+    use UsesFont;
+
     private const KEY = 'test-only+key/=&';
     private const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
     private const BMP = 'Qk1CAAAAAAAAAD4AAAAoAAAAAQAAAP////8BAAEAAAAAAAQAAADEDgAAxA4AAAIAAAACAAAAAAAA//////8AAAAA';
@@ -79,14 +85,14 @@ final class ClientTest extends TestCase
         yield 'Symfony PSR-18' => ['symfony'];
     }
 
-    private function useTransport(string $transport): void
+    private function useTransport(string $transport, string|TextRenderer|null $font = null): void
     {
         $httpClient = match ($transport) {
             'curl' => null,
             'guzzle' => new GuzzleClient(['timeout' => 3]),
             'symfony' => new Psr18Client(HttpClient::create(['timeout' => 3, 'max_redirects' => 0])),
         };
-        $this->client = new Client(self::KEY, self::$url, httpClient: $httpClient);
+        $this->client = new Client(self::KEY, self::$url, httpClient: $httpClient, font: $font);
     }
 
     private function reply(string $body, int $status = 200, int $delay = 0): void
@@ -190,6 +196,58 @@ final class ClientTest extends TestCase
             'memobirdID' => 'dev-a', 'userID' => '8', 'printHtml' => 'PHA+ub65vrv6PC9wPg==',
         ], 1);
         self::assertStringContainsString('printHtml=PHA%2Bub65vrv6PC9wPg%3D%3D', $this->requests()[1]['body']);
+    }
+
+    #[RequiresFunction('imagettftext')]
+    #[DataProvider('transports')]
+    public function testFontConvertsOnlyTextInOneRequestPerPaper(string $transport): void
+    {
+        $this->reply(self::PRINTED);
+        $this->useTransport($transport, $this->fontPath());
+        $this->client->printPaper('dev-a', 8, 'welcome to you');
+        $renderer = new TextRenderer($this->fontPath());
+        $this->assertRequest('printpaper', [
+            'memobirdID' => 'dev-a', 'userID' => '8', 'printcontent' => 'P:' . $renderer->render('welcome to you')->base64,
+        ]);
+
+        $renderer = new TextRenderer($this->fontPath(), width: 256, align: 'center');
+        $this->useTransport($transport, $renderer);
+        $paper = (new Paper())->text('你好')->image(Bitmap::fromBase64(self::BMP))->text('ABC 123');
+        $this->client->printPaper('dev-a', 8, $paper);
+        $this->assertRequest('printpaper', [
+            'memobirdID' => 'dev-a', 'userID' => '8',
+            'printcontent' => 'P:' . $renderer->render('你好')->base64 . '|P:' . self::BMP . '|P:' . $renderer->render('ABC 123')->base64,
+        ], 1);
+        self::assertCount(2, $this->requests());
+        self::assertSame('T:xOO6ww==|P:' . self::BMP . '|T:QUJDIDEyMw==', $paper->content());
+    }
+
+    #[RequiresFunction('imagettftext')]
+    public function testFontLeavesHtmlAndUrlUnchanged(): void
+    {
+        $this->reply(self::PRINTED);
+        $this->useTransport('curl', $this->fontPath());
+        $this->client->printHtml('dev-a', 8, '<p>咕咕机</p>');
+        $this->client->printUrl('dev-a', 8, 'https://example.com/');
+        $this->assertRequest('printpaperFromHtml', [
+            'memobirdID' => 'dev-a', 'userID' => '8', 'printHtml' => 'PHA+ub65vrv6PC9wPg==',
+        ]);
+        $this->assertRequest('printpaperFromUrl', [
+            'memobirdID' => 'dev-a', 'userID' => '8', 'printUrl' => 'https://example.com/',
+        ], 1);
+    }
+
+    #[RequiresFunction('imagettftext')]
+    public function testRenderingFailureNeverSubmitsPaper(): void
+    {
+        $renderer = new TextRenderer($this->fontPath(), width: 17);
+        $this->useTransport('curl', $renderer);
+        $this->expectException(InvalidInputException::class);
+        try {
+            $this->client->printPaper('dev-a', 8, (new Paper())->image(Bitmap::fromBase64(self::BMP))->text('W'));
+        } finally {
+            self::assertSame([], $this->requests());
+        }
     }
 
     public function testLargeTaskIdPreserved(): void

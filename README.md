@@ -10,7 +10,7 @@
 composer require simps/memobird
 ```
 
-需要 PHP 8.1 及以上版本和 `ext-iconv`。默认客户端需要 `ext-curl`，无需额外安装 PHP 包。仅在本地转换图片时需要 `ext-gd`。
+需要 PHP 8.1 及以上版本和 `ext-iconv`。默认客户端需要 `ext-curl`，无需额外安装 PHP 包。本地转换图片需要 `ext-gd`，文字转图片还需要 GD 支持 FreeType。
 
 ## 打印第一张纸条
 
@@ -51,6 +51,38 @@ echo $status->printed ? "已打印\n" : "尚未打印\n";
 ```
 
 > 打印请求超时后，设备仍可能收到纸条。请先核对任务状态或设备出纸情况，避免重复打印。
+
+## 文字转图片
+
+如果打印文字时只出白纸，或需要指定字体，可以在创建客户端时传入本地字体路径。`printPaper()` 的调用方式不变。
+
+```php
+$client = new Client($accessKey, font: __DIR__ . '/fonts/NotoSansSC-Regular.ttf');
+$job = $client->printPaper($deviceId, $userId, "你好，咕咕机！\nWelcome to Memobird");
+```
+
+请自行准备包含所需字符的 TTF 或 OTF 字体。SDK 在本地将文字绘制成单色位图，只上传打印内容，不上传字体文件。未设置 `font` 时，SDK 仍发送原生文字，无需 GD。
+
+要调整排版，传入 `TextRenderer`。下例列出了各参数的默认值。
+
+```php
+use Simps\Memobird\TextRenderer;
+
+$renderer = new TextRenderer(
+    fontPath: __DIR__ . '/fonts/NotoSansSC-Regular.ttf',
+    fontSize: 18,       // 磅
+    width: 384,         // 设备可打印宽度，单位为像素
+    lineSpacing: 6,     // 行间距，单位为像素
+    marginLeft: 8,      // 左边距，单位为像素
+    marginRight: 8,     // 右边距，单位为像素
+    align: 'left',      // left、center 或 right
+);
+$client = new Client($accessKey, font: $renderer);
+```
+
+文字按可用宽度自动换行，保留手动换行和空行，英文优先在单词之间换行。单段文字生成的位图最多支持 16,777,216 像素。空白文本、无效字体或超出限制的内容会在发送前抛出异常。
+
+图文混排时，`font` 只作用于 `Paper::text()`，原有图片和排列顺序保持不变。`printUrl()` 和 `printHtml()` 不受影响。
 
 ## 图片与图文混排
 
@@ -100,7 +132,7 @@ $html = '<html><body><h1 style="font-size:20px">取件单</h1><p>编号 123</p><
 $job = $client->printHtml($deviceId, $userId, $html);
 ```
 
-SDK 会自动对文本和 HTML 进行 GBK、Base64 和表单编码。如果内容包含 GBK 无法表示的字符（如部分 emoji），SDK 会抛出 `InvalidInputException`。
+SDK 会自动对原生文字和 HTML 进行 GBK、Base64 和表单编码。遇到 GBK 无法表示的字符时，SDK 会抛出 `InvalidInputException`。`Paper::text()` 保留 UTF-8 原文，到 `content()` 或 `printPaper()` 生成原生文字时才检查 GBK 编码。文字转图片时无需 GBK 转码。
 
 ## HTTP 客户端
 
@@ -165,8 +197,8 @@ SDK 异常均位于 `Simps\Memobird\Exception` 命名空间，可统一捕获 `M
 
 | 异常 | 处理方式 |
 | --- | --- |
-| `InvalidInputException` | 检查必填参数、用户 ID、URL、字符编码和图片格式 |
-| `MissingExtensionException` | 安装所需扩展。缺少 GD 时可改用平台转换 |
+| `InvalidInputException` | 检查必填参数、用户 ID、URL、字符编码、图片格式、字体路径和排版参数 |
+| `MissingExtensionException` | 文字转图片需要支持 FreeType 的 GD。仅转换 PNG 或 JPEG 时也可使用平台转换 |
 | `TransportException` | 查看 `httpStatus` 获取非 2xx 状态码。原生 cURL 网络错误可通过 `getCode()` 获取错误码 |
 | `ApiException` | 通过 `getCode()` 和 `getMessage()` 排查授权失败、访问限流等平台错误 |
 | `InvalidResponseException` | 检查平台返回的 JSON、必需字段或单色位图是否有效 |

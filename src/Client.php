@@ -21,6 +21,7 @@ final class Client
 {
     private readonly TransportInterface $http;
     private readonly string $baseUrl;
+    private readonly ?TextRenderer $textRenderer;
 
     public function __construct(
         #[\SensitiveParameter] private readonly string $accessKey,
@@ -28,12 +29,14 @@ final class Client
         float $connectTimeout = 3.0,
         float $timeout = 10.0,
         ClientInterface|TransportInterface|null $httpClient = null,
+        string|TextRenderer|null $font = null,
     ) {
         Input::required($accessKey, 'Access Key');
         if (strpbrk($baseUrl, '?#') !== false) {
             throw new InvalidInputException('The base URL cannot contain a query or fragment.');
         }
         $this->baseUrl = rtrim(Input::url($baseUrl), '/');
+        $this->textRenderer = is_string($font) ? new TextRenderer($font) : $font;
         $this->http = match (true) {
             $httpClient === null => new CurlTransport($connectTimeout, $timeout),
             $httpClient instanceof TransportInterface => $httpClient,
@@ -59,7 +62,9 @@ final class Client
     {
         $paper = is_string($content) ? (new Paper())->text($content) : $content;
 
-        return $this->submit('printpaper', $deviceId, $userId, ['printcontent' => $paper->content()]);
+        return $this->submit('printpaper', $deviceId, $userId, [
+            'printcontent' => $paper->content($this->textRenderer),
+        ]);
     }
 
     public function printUrl(string $deviceId, int $userId, string $url): PrintResult

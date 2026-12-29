@@ -10,6 +10,7 @@ use PHPUnit\Framework\TestCase;
 use Simps\Memobird\Bitmap;
 use Simps\Memobird\Client;
 use Simps\Memobird\Exception\InvalidInputException;
+use Simps\Memobird\Exception\MissingExtensionException;
 use Simps\Memobird\Paper;
 
 final class InputTest extends TestCase
@@ -35,7 +36,10 @@ final class InputTest extends TestCase
         yield 'non-HTTP URL' => [fn (Client $c) => $c->printUrl('dev', 8, 'ftp://example.org/file')];
         yield 'relative URL' => [fn (Client $c) => $c->printUrl('dev', 8, '/print')];
         yield 'invalid UTF-8' => [fn () => (new Paper())->text("\x80")];
-        yield 'unrepresentable character' => [fn () => (new Paper())->text('A🚀B')];
+        yield 'unrepresentable native text' => [fn () => (new Paper())->text('A🚀B')->content()];
+        yield 'unrepresentable native request' => [fn (Client $c) => $c->printPaper('dev', 8, 'A🚀B')];
+        yield 'Unicode whitespace' => [fn () => (new Paper())->text("　\u{200b}\n")];
+        yield 'embedded NUL' => [fn () => (new Paper())->text("ab\0cd")];
         yield 'empty image' => [fn (Client $c) => $c->convertImage('')];
         yield 'wrong image' => [fn (Client $c) => $c->convertImage('not an image')];
         yield 'GIF not supported' => [fn (Client $c) => $c->convertImage("GIF89a\x01\x00\x01\x00\x80\x00\x00")];
@@ -56,5 +60,17 @@ final class InputTest extends TestCase
     {
         $text = " |T:0|P:+/= \n";
         self::assertSame('T:' . base64_encode($text), (new Paper())->text($text)->content());
+    }
+
+    public function testFontRequiresFreeTypeAndAReadableFile(): void
+    {
+        if (function_exists('imagettftext') && function_exists('imagettfbbox')) {
+            $this->expectException(InvalidInputException::class);
+            $this->expectExceptionMessage('readable');
+        } else {
+            $this->expectException(MissingExtensionException::class);
+            $this->expectExceptionMessage('ext-gd with FreeType');
+        }
+        new Client('key', font: __DIR__ . '/not-a-font.ttf');
     }
 }

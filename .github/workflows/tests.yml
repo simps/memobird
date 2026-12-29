@@ -34,12 +34,22 @@ jobs:
       - name: Check GD availability
         run: |
           php -r 'exit(extension_loaded("gd") === ("${{ matrix.gd }}" === "gd") ? 0 : 1);'
+      - name: Prepare Chinese and italic fonts
+        if: matrix.php == '8.1' && matrix.gd == 'gd'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends fonts-wqy-microhei fonts-freefont-otf
+          test -r /usr/share/fonts/truetype/wqy/wqy-microhei.ttc
+          test -r /usr/share/fonts/opentype/freefont/FreeSerifItalic.otf
+          php -r 'exit(function_exists("imagettftext") && function_exists("imagettfbbox") ? 0 : 1);'
       - run: composer validate --strict
       - run: composer install --prefer-dist --no-interaction --no-progress
       - run: composer test
       - run: php examples/print.php
       - if: matrix.php == '8.1' && matrix.gd == 'gd'
         run: |
+          php examples/print.php --font=/usr/share/fonts/truetype/wqy/wqy-microhei.ttc | grep -q '^P:'
+          php -d disable_functions=imagettftext vendor/bin/phpunit --filter testFontRequiresFreeTypeAndAReadableFile
           composer analyse
           composer cs-check
       - name: Check native client without PSR packages

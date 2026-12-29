@@ -10,7 +10,7 @@
     },
     "suggest": {
         "ext-curl": "Required for the default native cURL transport.",
-        "ext-gd": "Convert JPEG and PNG images into monochrome bitmaps locally.",
+        "ext-gd": "Convert images locally and render text as bitmaps with FreeType.",
         "psr/http-client-implementation": "Use an existing PSR-18 client instead of native cURL.",
         "psr/http-factory-implementation": "Create PSR-7 requests and streams for a PSR-18 client."
     },

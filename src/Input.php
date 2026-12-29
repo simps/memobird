@@ -34,6 +34,15 @@ final class Input
         return $value;
     }
 
+    public static function text(string $text): string
+    {
+        if (str_contains($text, "\0") || preg_match('/[^\s\p{Z}\p{C}]/u', $text) !== 1) {
+            throw new InvalidInputException('Text must be non-blank UTF-8 without null bytes.');
+        }
+
+        return $text;
+    }
+
     public static function encode(string $utf8): string
     {
         if (!extension_loaded('iconv')) {
