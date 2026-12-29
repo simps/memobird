@@ -1,0 +1,37 @@
+{
+    "name": "simps/memobird",
+    "description": "PHP SDK for the Memobird (咕咕机) printing API",
+    "type": "library",
+    "keywords": ["memobird", "simps", "printer", "sdk"],
+    "license": "Apache-2.0",
+    "require": {
+        "php": ">=8.1",
+        "ext-curl": "*",
+        "ext-iconv": "*"
+    },
+    "suggest": {
+        "ext-gd": "Convert JPEG and PNG images into monochrome bitmaps locally."
+    },
+    "require-dev": {
+        "php-cs-fixer/shim": "^3.64",
+        "phpstan/phpstan": "^2.1",
+        "phpunit/phpunit": "^10.5"
+    },
+    "autoload": {
+        "psr-4": {
+            "Simps\\Memobird\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "SimpsTest\\Memobird\\": "tests/"
+        }
+    },
+    "scripts": {
+        "test": "phpunit",
+        "analyse": "phpstan analyse --no-progress",
+        "cs-check": "php-cs-fixer fix --dry-run --diff",
+        "cs-fix": "php-cs-fixer fix",
+        "check": ["@test", "@analyse", "@cs-check"]
+    }
+}
